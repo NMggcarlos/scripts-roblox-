@@ -20,7 +20,8 @@
 	PANEL
 		Arrastra desde el encabezado, colapsa con "—" (burbuja 🎬) y ocúltalo con F2.
 		Cámara: Free Cam, Low Cam, FOV 50–120°.
-		Shaders: Apagado / Bajo / Medio / Super Max.
+		Shaders: Apagado / Bajo / Medio / Super Max / Atardecer / Nevado /
+		         Neblina terrorífica / Primavera rosa.
 		Hora del día: Original, Amanecer, Mañana, Mediodía, Atardecer, Noche.
 		Personaje: Volar, Tropiezo, velocidad de vuelo 20–200.
 		Extras: Modo Limpio, Barras 2.35:1, DOF Cine, Viñeta, Cámara en mano.
@@ -28,11 +29,17 @@
 
 	SHADERS
 		Post-procesado del cliente (Bloom, SunRays, Atmosphere y ColorCorrection
-		con prefijo VTX_) + ajustes suaves de Lighting. Están calibrados para no
-		quemar la imagen: el brillo sube como máximo +0.10 y el Bloom solo afecta
-		a luces muy intensas. Para lucirlos: Lighting > LightingStyle = Realistic
-		(o Technology = Future), PrioritizeLightingQuality y gráficos altos.
+		con prefijo VTX_) + iluminación (Brightness, exposición, ambiente y
+		ColorShift). Los estilos con tema (Atardecer, Nevado, Neblina terrorífica
+		y Primavera rosa) ajustan también la hora del día y se restauran al
+		salir. Para lucirlos: Lighting > LightingStyle = Realistic (o
+		Technology = Future), PrioritizeLightingQuality y gráficos altos.
 		No es ray tracing real; es un look cinematográfico.
+
+	TROPIEZO
+		Pulsa T en el suelo para tropezar y caer de bruces (~1.6 s). Si estás
+		saltando o en el aire, el personaje NO se queda congelado: espera a que
+		aterrice y entonces tropieza. Otra T a mitad lo cancela.
 
 	NOTAS
 		* Pensado para Roblox Studio / tu propia experiencia (no es un ejecutor
@@ -63,15 +70,18 @@ local FLY_NOCLIP = true -- el vuelo atraviesa paredes (pon false si prefieres ch
 -- PALETA Y ESTADO
 --==========================================================================
 local COL = {
-	bg = Color3.fromRGB(13, 15, 22),
-	panel = Color3.fromRGB(27, 31, 45),
-	panelHi = Color3.fromRGB(38, 43, 62),
-	stroke = Color3.fromRGB(58, 65, 92),
+	bg = Color3.fromRGB(11, 13, 22),
+	panel = Color3.fromRGB(25, 29, 45),
+	panelHi = Color3.fromRGB(38, 44, 68),
+	stroke = Color3.fromRGB(74, 84, 124),
 	text = Color3.fromRGB(238, 242, 250),
-	muted = Color3.fromRGB(142, 152, 178),
+	muted = Color3.fromRGB(146, 158, 192),
 	accent = Color3.fromRGB(0, 200, 255),
+	accent2 = Color3.fromRGB(156, 112, 255),
 	accentDark = Color3.fromRGB(5, 20, 30),
-	danger = Color3.fromRGB(255, 104, 120),
+	danger = Color3.fromRGB(255, 110, 128),
+	dangerBg = Color3.fromRGB(38, 21, 31),
+	dangerBgHi = Color3.fromRGB(56, 28, 41),
 }
 
 local State = {
@@ -81,8 +91,11 @@ local State = {
 	freecam = false,
 	lowcam = false,
 	fly = false,
-	shader = "off", -- "off" | "low" | "mid" | "max"
+	shader = "off", -- "off" | "low" | "mid" | "max" | "atardecer" | "nevado" | "terror" | "primavera"
 	timePreset = "original",
+	-- Hora del día que puso el shader (si no es nil, el shader es "dueño" de la hora)
+	shaderTimePreset = nil,
+	shaderTimeRestore = nil,
 	fov = 70,
 	flySpeed = 60,
 	vignette = false,
@@ -141,6 +154,30 @@ local function addPadding(parent, top, right, bottom, left)
 	})
 end
 
+-- Degradado de acento (cian -> violeta) para el logo, la burbuja y los deslizadores.
+-- El UIGradient se multiplica por el BackgroundColor3 del objeto: para que se vea
+-- el color puro del degradado el fondo del objeto debe ser blanco.
+local function addGradient(parent, c0, c1, rotation)
+	return new("UIGradient", {
+		Color = ColorSequence.new(c0 or COL.accent, c1 or COL.accent2),
+		Rotation = rotation or 0,
+		Parent = parent,
+	})
+end
+
+-- Sombra suave y difuminada (usa UIShadow; si la versión de Roblox no lo tiene, se omite)
+local function addShadow(parent, blur, offsetY, transparency)
+	pcall(function()
+		local sh = Instance.new("UIShadow")
+		sh.BlurRadius = UDim.new(0, blur)
+		sh.Offset = UDim2.fromOffset(0, offsetY)
+		sh.Spread = UDim2.fromOffset(0, 0)
+		sh.Color = Color3.fromRGB(0, 0, 0)
+		sh.Transparency = transparency
+		sh.Parent = parent
+	end)
+end
+
 local function safeSet(inst, prop, value)
 	if not inst then
 		return false
@@ -164,6 +201,10 @@ local lightingOriginal = {
 	GlobalShadows = Lighting.GlobalShadows,
 	ShadowSoftness = Lighting.ShadowSoftness,
 	PrioritizeLightingQuality = Lighting.PrioritizeLightingQuality,
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+	ColorShift_Top = Lighting.ColorShift_Top,
+	ColorShift_Bottom = Lighting.ColorShift_Bottom,
 }
 
 local savedFov = 70
@@ -401,7 +442,7 @@ end
 local enterFreecam, exitFreecam, enterLowcam, exitLowcam, toggleFreecam, toggleLowcam
 local toggleFly, exitFly, doTrip, setShaderProfile, setTimePreset, toggleCleanMode, setCleanMode
 local resetAll
-local tripState = { active = false, cancel = false }
+local tripState = { active = false, cancel = false, waiting = false, phase = "idle" }
 
 function enterFreecam()
 	if State.freecam then
@@ -621,8 +662,15 @@ local function applyNoclip(enable)
 end
 
 local function enterFly()
-	if State.fly or tripState.active then
+	if State.fly then
 		return
+	end
+	if tripState.active then
+		if tripState.waiting then
+			tripState.cancel = true -- esperaba aterrizar para tropezar: cancelar y volar
+		else
+			return
+		end
 	end
 	if State.freecam then
 		exitFreecam()
@@ -767,6 +815,8 @@ local tripRng = Random.new()
 local tripRestore = nil
 local tripChar = nil
 local tripWasAnchored = false
+local TRIP_WAIT_LIMIT = 2.5 -- s máximos esperando aterrizaje si estás en el aire
+local TRIP_GROUND_DIST = 3.8 -- distancia máxima HRP-suelo para considerar que está en el suelo
 
 function doTrip()
 	if tripState.active or State.fly then
@@ -784,24 +834,99 @@ function doTrip()
 
 	tripState.active = true
 	tripState.cancel = false
+	tripState.waiting = false
+	tripState.phase = "idle"
 	tripChar = char
 	tripWasAnchored = hrp.Anchored
 	tripRestore = nil
 
 	local ok, err = pcall(function()
-		-- Recolectar articulaciones (Motor6D) para el "flail" cómico
+		local function scanGround()
+			rayParams.FilterDescendantsInstances = { char }
+			local pos = hrp.CFrame.Position
+			local hit = Workspace:Raycast(pos, Vector3.new(0, -16, 0), rayParams)
+			if hit then
+				return hit.Position.Y, pos.Y - hit.Position.Y
+			end
+			return nil, nil
+		end
+
+		local function isOnGround()
+			local gy, dist = scanGround()
+			if not gy or dist > TRIP_GROUND_DIST then
+				return false, gy
+			end
+			if hrp.AssemblyLinearVelocity.Y > 4 then
+				return false, gy -- subiendo (saltando)
+			end
+			return true, gy
+		end
+
+		-- Si está saltando o en el aire NO se ancla en el aire: espera a que aterrice
+		-- y entonces hace el tropiezo completo desde el punto de aterrizaje.
+		local grounded, groundY = isOnGround()
+		if not grounded then
+			tripState.waiting = true
+			tripState.phase = "wait"
+			local waitStart = os.clock()
+			while true do
+				if tripState.cancel or hrp.Parent == nil or hum.Health <= 0 then
+					return
+				end
+				local landed, gy = isOnGround()
+				-- Solo cuenta como aterrizaje cuando ya está prácticamente apoyado (no a mitad de caída)
+				if landed and math.abs(hrp.AssemblyLinearVelocity.Y) <= 2.5 then
+					groundY = gy
+					break
+				end
+				if os.clock() - waitStart > TRIP_WAIT_LIMIT then
+					return -- nunca aterrizó (cayendo al vacío, etc.): cancelar sin tocar al personaje
+				end
+				RunService.RenderStepped:Wait()
+			end
+			if tripState.cancel or hrp.Parent == nil or hum.Health <= 0 then
+				return
+			end
+			tripState.waiting = false
+		end
+
+		-- Recolectar articulaciones (Motor6D) y clasificarlas para un movimiento más natural
 		local joints = {}
 		for _, d in ipairs(char:GetDescendants()) do
 			if d:IsA("Motor6D") and d.Name ~= "RootJoint" and d.Part0 and d.Part1 then
-				local core = (d.Name == "Waist" or d.Name == "Neck")
+				local key = d.Name:lower():gsub("%s+", "")
+				local group = "other"
+				if key:find("shoulder") or key:find("elbow") or key:find("wrist") then
+					group = "arm"
+				elseif key:find("hip") or key:find("knee") or key:find("ankle") then
+					group = "leg"
+				elseif key == "waist" then
+					group = "waist"
+				elseif key == "neck" then
+					group = "neck"
+				end
+				local ampLo, ampHi, fLo, fHi, axLo, azLo
+				if group == "arm" then
+					ampLo, ampHi, fLo, fHi, axLo, azLo = 0.55, 0.95, 8, 12, 0.55, 0.55
+				elseif group == "leg" then
+					ampLo, ampHi, fLo, fHi, axLo, azLo = 0.35, 0.60, 7, 10, 0.5, 0.4
+				elseif group == "waist" then
+					ampLo, ampHi, fLo, fHi, axLo, azLo = 0.14, 0.22, 5.5, 7.5, 0.35, 0.35
+				elseif group == "neck" then
+					ampLo, ampHi, fLo, fHi, axLo, azLo = 0.16, 0.26, 6, 9, 0.35, 0.35
+				else
+					ampLo, ampHi, fLo, fHi, axLo, azLo = 0.15, 0.35, 6, 10, 0.35, 0.35
+				end
+				local isLeft = key:find("left") ~= nil
 				joints[#joints + 1] = {
 					joint = d,
 					c0 = d.C0,
-					amp = tripRng:NextNumber(core and 0.10 or 0.30, core and 0.22 or 0.72),
-					freq = tripRng:NextNumber(7, 13),
-					phase = tripRng:NextNumber(0, math.pi * 2),
-					ax = tripRng:NextNumber(0.35, 1),
-					az = tripRng:NextNumber(0.35, 1),
+					amp = tripRng:NextNumber(ampLo, ampHi),
+					freq = tripRng:NextNumber(fLo, fHi),
+					-- Las piernas van desfasadas media onda respecto a los brazos
+					phase = tripRng:NextNumber(0, math.pi * 2) + ((group == "leg") and math.pi or 0) + (isLeft and 0.6 or 0),
+					ax = tripRng:NextNumber(axLo, 1),
+					az = tripRng:NextNumber(azLo, 1),
 				}
 			end
 		end
@@ -825,61 +950,72 @@ function doTrip()
 		local baseYawCF = CFrame.lookAt(basePos, basePos + flatLook)
 		local rotOnly = baseYawCF - basePos
 
-		-- Buscar suelo bajo el personaje
-		rayParams.FilterDescendantsInstances = { char }
-		local down = Workspace:Raycast(basePos, Vector3.new(0, -14, 0), rayParams)
-		local groundY = down and down.Position.Y or nil
-		local standH = groundY and (basePos.Y - groundY) or 2.8
-		local fullTrip = groundY ~= nil and standH <= 7
-		if not fullTrip then
-			groundY = basePos.Y - standH
+		if not groundY then
+			groundY = scanGround()
 		end
+		if not groundY then
+			groundY = basePos.Y - 2.9
+		end
+		local standH = math.clamp(basePos.Y - groundY, 2.4, 4.5)
 		local lieH = math.clamp(standH * 0.22, 0.35, 1.6)
+
+		local forward = 2.3
+		local fp = basePos + flatLook * forward
+		rayParams.FilterDescendantsInstances = { char }
+		local hitFinal = Workspace:Raycast(Vector3.new(fp.X, groundY + 6, fp.Z), Vector3.new(0, -14, 0), rayParams)
+		local gyFinal = hitFinal and hitFinal.Position.Y or groundY
+		local finalPos = Vector3.new(fp.X, gyFinal + standH, fp.Z)
 
 		hrp.Anchored = true
 
-		local T1, T2, T3, T4 = 0.16, 0.46, 1.18, 1.52 -- fin de: tropezar, caer, suelo, levantarse
+		local T1, T2, T3, T4 = 0.14, 0.46, 1.22, 1.62 -- fin de: tropezar, caer, suelo, levantarse
 		local rollSign = tripRng:NextInteger(0, 1) == 0 and 1 or -1
-		local finalPos = nil
+		local standRootY = groundY + standH
+		local lieRootY = groundY + lieH
 
 		local function at(fwd, y)
 			return Vector3.new(basePos.X + flatLook.X * fwd, y, basePos.Z + flatLook.Z * fwd)
 		end
 
+		-- Devuelve: pitch, yawTwist, roll, posición, blend (articulaciones), fase
 		local function computePose(t)
-			if not fullTrip then
-				local u = math.clamp(t / 0.55, 0, 1)
-				local env = math.sin(u * math.pi)
-				return -0.6 * env, 0.2 * env * rollSign, at(0.35 * env, basePos.Y + 0.2 * env), env, u >= 1
-			end
-			local standRootY = groundY + standH
-			local lieRootY = groundY + lieH
 			if t < T1 then
+				-- 1) Traspié: el cuerpo se inclina hacia delante con un pequeño salto
 				local u = math.max(t, 0) / T1
 				local e = 1 - (1 - u) * (1 - u)
-				return -0.55 * e, 0, at(0.9 * e, standRootY + 0.45 * math.sin(u * math.pi)), e * 0.85, false
+				local pitch = -0.62 * e
+				local roll = rollSign * 0.08 * e
+				local yawTwist = rollSign * 0.12 * e
+				local y = standRootY + 0.42 * math.sin(u * math.pi)
+				return pitch, yawTwist, roll, at(0.95 * e, y), e * 0.9, "trip"
 			elseif t < T2 then
+				-- 2) Caída de bruces (aceleración de gravedad)
 				local u = (t - T1) / (T2 - T1)
 				local e = u * u
-				local y = standRootY + (lieRootY - standRootY) * math.min(1, e * 1.12) + 0.28 * math.sin(u * math.pi) * (1 - u)
-				return -0.55 + (-HALF_PI + 0.55) * e, rollSign * math.rad(11) * e, at(0.9 + 1.15 * e, y), 1, false
+				local pitch = -0.62 + (-HALF_PI - 0.04 + 0.62) * e
+				local roll = rollSign * (0.08 + (math.rad(12) - 0.08) * e)
+				local yawTwist = rollSign * (0.12 + 0.06 * e)
+				local y = standRootY + (lieRootY - standRootY) * math.min(1, e * 1.15) + 0.25 * math.sin(u * math.pi) * (1 - u)
+				return pitch, yawTwist, roll, at(0.95 + 1.15 * e, y), 1, "fall"
 			elseif t < T3 then
+				-- 3) En el suelo: rebote corto, deslizamiento mínimo y articulaciones que se calman
 				local u = (t - T2) / (T3 - T2)
 				local settle = math.exp(-u * 5)
-				local bounce = math.abs(math.sin(u * math.pi * 2.4)) * 0.2 * settle
-				local pitch = -HALF_PI + 0.07 * settle * math.sin(u * 15) + 0.03
-				local roll = rollSign * (math.rad(11) + 0.05 * settle * math.cos(u * 11))
-				local blend = 0.75 + 0.35 * settle * math.sin(u * 20)
-				return pitch, roll, at(2.05 + 0.2 * math.min(u * 4, 1), lieRootY + bounce), blend, false
+				local bounce = math.abs(math.sin(u * math.pi * 2.4)) * 0.18 * settle
+				local pitch = -HALF_PI + 0.05 + 0.08 * settle * math.sin(u * 15)
+				local roll = rollSign * (math.rad(12) + 0.05 * settle * math.cos(u * 11))
+				local yawTwist = rollSign * (0.18 + 0.06 * settle * math.sin(u * 9))
+				local blend = 0.12 + 0.88 * settle
+				return pitch, yawTwist, roll, at(2.10 + 0.20 * math.min(u * 4, 1), lieRootY + bounce), blend, "lie"
 			else
+				-- 4) Se levanta empujando con los brazos y termina de pie
 				local u = math.clamp((t - T3) / (T4 - T3), 0, 1)
 				local e = u * u * (3 - 2 * u)
-				local liePos = at(2.3, lieRootY)
-				local fp = basePos + flatLook * 2.3
-				local hitFinal = Workspace:Raycast(Vector3.new(fp.X, groundY + 6, fp.Z), Vector3.new(0, -12, 0), rayParams)
-				local gyFinal = hitFinal and hitFinal.Position.Y or groundY
-				finalPos = Vector3.new(fp.X, gyFinal + standH, fp.Z)
-				return (-HALF_PI + 0.03) * (1 - e), rollSign * math.rad(11) * (1 - e), liePos:Lerp(finalPos, e), (1 - e) * 0.9, u >= 1
+				local liePos = at(2.30, lieRootY)
+				local pitch = (-HALF_PI + 0.05) * (1 - e) + 0.05 * math.sin(e * math.pi)
+				local roll = rollSign * math.rad(12) * (1 - e)
+				local yawTwist = 0.18 * rollSign * (1 - e)
+				return pitch, yawTwist, roll, liePos:Lerp(finalPos, e), (1 - e) * 0.4, "getup"
 			end
 		end
 
@@ -891,8 +1027,9 @@ function doTrip()
 				break
 			end
 			local t = os.clock() - t0
-			local pitch, roll, pos, blend, done = computePose(t)
-			hrp.CFrame = CFrame.new(pos) * rotOnly * CFrame.Angles(pitch, 0, roll)
+			local pitch, yawTwist, roll, pos, blend, phase = computePose(t)
+			tripState.phase = phase
+			hrp.CFrame = CFrame.new(pos) * rotOnly * CFrame.Angles(pitch, yawTwist, roll)
 
 			for _, j in ipairs(joints) do
 				if j.joint.Parent then
@@ -904,7 +1041,7 @@ function doTrip()
 				end
 			end
 
-			if done then
+			if t >= T4 then
 				completed = true
 				break
 			end
@@ -920,7 +1057,7 @@ function doTrip()
 
 		-- Restaurar al personaje de pie
 		if hrp.Parent and hum.Health > 0 then
-			if completed and finalPos then
+			if completed then
 				hrp.CFrame = CFrame.new(finalPos) * rotOnly
 			else
 				hrp.CFrame = baseYawCF
@@ -933,6 +1070,8 @@ function doTrip()
 	end)
 
 	tripState.active = false
+	tripState.waiting = false
+	tripState.phase = "idle"
 	if not ok then
 		warn("[CineToolkit] Error en el tropiezo: " .. tostring(err))
 		if tripRestore then
@@ -954,33 +1093,98 @@ end
 --==========================================================================
 local DOF_NAME = FX_PREFIX .. "DOF"
 
--- Perfiles pensados para NO quemar la imagen:
---   * El brillo de Lighting casi no se toca (máximo +0.10 en Super Max).
---   * El Bloom tiene umbral alto (solo brillan luces/sol muy intensos) e intensidad baja.
---   * ColorCorrection no sube la luminosidad: aporta contraste y color.
---   * Nunca se bajan EnvironmentDiffuseScale / EnvironmentSpecularScale respecto al juego.
+-- Cada perfil puede combinar:
+--   bloom / rays / cc / atmosphere : efectos de post-procesado (prefijo VTX_)
+--   lighting   : brightness y exposure son DELTAS sobre la iluminación original
+--                (clamp de seguridad); diffuse, specular, shadows y softness son valores finales
+--   ambient    : Ambient, OutdoorAmbient, ColorShift_Top y ColorShift_Bottom (valor final)
+--   timeKey    : hora del día que impone el estilo (debe existir en TIME_PRESETS); al
+--                salir se devuelve la hora que tuviera el usuario
+--   natural = true : estilos neutros que respetan la paleta de la atmósfera del juego
 local SHADER_PROFILES = {
+	-- ---------------------------------------------------------- Neutros
 	low = {
-		-- Limpio y natural: contraste y color suaves, sin niebla ni rayos
-		bloom = { Intensity = 0.10, Size = 14, Threshold = 0.98 },
-		cc = { Contrast = 0.05, Saturation = 0.06, TintColor = Color3.fromRGB(255, 252, 248) },
-		lighting = { brightness = 0.04, diffuse = 0.25, specular = 0.45 },
+		natural = true,
+		bloom = { Intensity = 0.10, Size = 18, Threshold = 0.97 },
+		cc = { Contrast = 0.06, Saturation = 0.07, TintColor = Color3.fromRGB(255, 252, 248) },
+		lighting = { brightness = 0.02 },
 	},
 	mid = {
-		-- Cinematográfico suave: contraste, luz de ambiente y resplandor sutil
-		bloom = { Intensity = 0.20, Size = 20, Threshold = 0.96 },
-		rays = { Intensity = 0.04, Spread = 0.7 },
-		atmosphere = { Density = 0.10, Offset = 0.04, Color = Color3.fromRGB(205, 222, 250), Decay = Color3.fromRGB(112, 120, 136), Glare = 0.06, Haze = 0.8 },
-		cc = { Contrast = 0.09, Saturation = 0.10, TintColor = Color3.fromRGB(255, 251, 245) },
-		lighting = { brightness = 0.07, diffuse = 0.38, specular = 0.65, shadows = true, softness = 0.17 },
+		natural = true,
+		bloom = { Intensity = 0.18, Size = 26, Threshold = 0.94 },
+		rays = { Intensity = 0.06, Spread = 0.8 },
+		atmosphere = { Density = 0.14, Offset = 0.05, Color = Color3.fromRGB(206, 222, 248), Decay = Color3.fromRGB(118, 128, 148), Glare = 0.06, Haze = 1.0 },
+		cc = { Contrast = 0.10, Saturation = 0.11, TintColor = Color3.fromRGB(255, 250, 244) },
+		lighting = { brightness = 0.05, exposure = 0.02, shadows = true, softness = 0.16 },
 	},
 	max = {
-		-- Cine intenso pero controlado: más contraste y color, resplandor contenido
-		bloom = { Intensity = 0.32, Size = 26, Threshold = 0.93 },
-		rays = { Intensity = 0.08, Spread = 0.85 },
-		atmosphere = { Density = 0.15, Offset = 0.06, Color = Color3.fromRGB(212, 226, 252), Decay = Color3.fromRGB(98, 106, 126), Glare = 0.12, Haze = 1.1 },
-		cc = { Contrast = 0.14, Saturation = 0.14, TintColor = Color3.fromRGB(255, 248, 240) },
-		lighting = { brightness = 0.10, diffuse = 0.5, specular = 0.85, shadows = true, softness = 0.13 },
+		natural = true,
+		bloom = { Intensity = 0.26, Size = 32, Threshold = 0.92 },
+		rays = { Intensity = 0.11, Spread = 0.95 },
+		atmosphere = { Density = 0.18, Offset = 0.06, Color = Color3.fromRGB(208, 224, 252), Decay = Color3.fromRGB(100, 110, 134), Glare = 0.11, Haze = 1.35 },
+		cc = { Contrast = 0.15, Saturation = 0.16, TintColor = Color3.fromRGB(255, 247, 238) },
+		lighting = { brightness = 0.08, exposure = 0.03, shadows = true, softness = 0.12 },
+	},
+
+	-- ---------------------------------------------------------- Temáticos
+	atardecer = {
+		-- Sol bajo, rayos dorados, cielo naranja-violeta y resplandor cálido
+		timeKey = "atardecer",
+		bloom = { Intensity = 0.22, Size = 30, Threshold = 0.92 },
+		rays = { Intensity = 0.22, Spread = 1.0 },
+		atmosphere = { Density = 0.30, Offset = 0.15, Color = Color3.fromRGB(255, 190, 135), Decay = Color3.fromRGB(166, 92, 118), Glare = 0.42, Haze = 2.4 },
+		cc = { Contrast = 0.10, Saturation = 0.16, TintColor = Color3.fromRGB(255, 236, 214) },
+		ambient = {
+			Ambient = Color3.fromRGB(88, 62, 72),
+			OutdoorAmbient = Color3.fromRGB(150, 110, 105),
+			ColorShift_Top = Color3.fromRGB(255, 160, 95),
+			ColorShift_Bottom = Color3.fromRGB(120, 80, 140),
+		},
+		lighting = { brightness = 0.08, exposure = 0.05, diffuse = 0.8, specular = 1.0, shadows = true, softness = 0.2 },
+	},
+	nevado = {
+		-- Invierno nublado: niebla azul-blanca, luz fría y sombras suaves
+		timeKey = "manana",
+		bloom = { Intensity = 0.14, Size = 28, Threshold = 0.94 },
+		rays = { Intensity = 0.05, Spread = 0.9 },
+		atmosphere = { Density = 0.32, Offset = 0.07, Color = Color3.fromRGB(228, 240, 255), Decay = Color3.fromRGB(170, 188, 212), Glare = 0.10, Haze = 2.6 },
+		cc = { Contrast = 0.06, Saturation = -0.10, TintColor = Color3.fromRGB(232, 242, 255) },
+		ambient = {
+			Ambient = Color3.fromRGB(135, 150, 175),
+			OutdoorAmbient = Color3.fromRGB(185, 200, 225),
+			ColorShift_Top = Color3.fromRGB(215, 230, 255),
+			ColorShift_Bottom = Color3.fromRGB(190, 205, 235),
+		},
+		lighting = { brightness = 0.10, exposure = 0.03, diffuse = 0.9, specular = 0.55, shadows = true, softness = 0.32 },
+	},
+	terror = {
+		-- Noche cerrada, neblina densa verdosa, sin sol, alto contraste y desaturado
+		timeKey = "noche",
+		bloom = { Intensity = 0.06, Size = 24, Threshold = 0.98 },
+		atmosphere = { Density = 0.46, Offset = 0.18, Color = Color3.fromRGB(92, 110, 102), Decay = Color3.fromRGB(32, 40, 38), Glare = 0.03, Haze = 3.4 },
+		cc = { Contrast = 0.18, Saturation = -0.32, TintColor = Color3.fromRGB(200, 222, 208) },
+		ambient = {
+			Ambient = Color3.fromRGB(18, 24, 22),
+			OutdoorAmbient = Color3.fromRGB(38, 48, 44),
+			ColorShift_Top = Color3.fromRGB(120, 145, 130),
+			ColorShift_Bottom = Color3.fromRGB(10, 14, 12),
+		},
+		lighting = { brightness = -0.7, exposure = -0.35, diffuse = 0.12, specular = 0.08, shadows = true, softness = 0.08 },
+	},
+	primavera = {
+		-- Mañana pastel: atmósfera rosa, rayos suaves y ambiente cálido
+		timeKey = "manana",
+		bloom = { Intensity = 0.20, Size = 30, Threshold = 0.92 },
+		rays = { Intensity = 0.10, Spread = 0.9 },
+		atmosphere = { Density = 0.24, Offset = 0.08, Color = Color3.fromRGB(255, 205, 225), Decay = Color3.fromRGB(230, 160, 196), Glare = 0.22, Haze = 1.8 },
+		cc = { Contrast = 0.05, Saturation = 0.14, TintColor = Color3.fromRGB(255, 230, 242) },
+		ambient = {
+			Ambient = Color3.fromRGB(145, 118, 138),
+			OutdoorAmbient = Color3.fromRGB(205, 165, 190),
+			ColorShift_Top = Color3.fromRGB(255, 205, 230),
+			ColorShift_Bottom = Color3.fromRGB(240, 180, 215),
+		},
+		lighting = { brightness = 0.06, exposure = 0.02, diffuse = 0.85, specular = 0.75, shadows = true, softness = 0.24 },
 	},
 }
 
@@ -1029,10 +1233,39 @@ local function restoreBaseLighting()
 	safeSet(Lighting, "GlobalShadows", lightingOriginal.GlobalShadows)
 	safeSet(Lighting, "ShadowSoftness", lightingOriginal.ShadowSoftness)
 	safeSet(Lighting, "PrioritizeLightingQuality", lightingOriginal.PrioritizeLightingQuality)
+	if lightingOriginal.Ambient ~= nil then
+		safeSet(Lighting, "Ambient", lightingOriginal.Ambient)
+	end
+	if lightingOriginal.OutdoorAmbient ~= nil then
+		safeSet(Lighting, "OutdoorAmbient", lightingOriginal.OutdoorAmbient)
+	end
+	if lightingOriginal.ColorShift_Top ~= nil then
+		safeSet(Lighting, "ColorShift_Top", lightingOriginal.ColorShift_Top)
+	end
+	if lightingOriginal.ColorShift_Bottom ~= nil then
+		safeSet(Lighting, "ColorShift_Bottom", lightingOriginal.ColorShift_Bottom)
+	end
 	if gameAtmosphere and atmosphereOriginal and gameAtmosphere.Parent == Lighting then
 		for k, v in pairs(atmosphereOriginal) do
 			safeSet(gameAtmosphere, k, v)
 		end
+	end
+end
+
+-- Aplica la hora del día que trae un estilo con tema y la devuelve al salir.
+-- Si el usuario cambia la hora a mano, el shader deja de ser "dueño" de la hora.
+local function applyShaderTime(prof)
+	if prof and prof.timeKey then
+		if State.shaderTimePreset == nil then
+			State.shaderTimeRestore = State.timePreset
+		end
+		State.shaderTimePreset = prof.timeKey
+		setTimePreset(prof.timeKey, true)
+	elseif State.shaderTimePreset then
+		local restore = State.shaderTimeRestore or "original"
+		State.shaderTimePreset = nil
+		State.shaderTimeRestore = nil
+		setTimePreset(restore, true)
 	end
 end
 
@@ -1066,16 +1299,24 @@ function setShaderProfile(name)
 		if prof.atmosphere then
 			local atmo = findGameAtmosphere()
 			if atmo then
-				-- Si el juego ya tiene atmósfera, respetamos su paleta (Color/Decay/Offset)
-				-- y solo reforzamos niebla/glare cuando el perfil aporta más de lo que ya hay
-				if prof.atmosphere.Density then
-					safeSet(atmo, "Density", math.max(atmo.Density or 0, prof.atmosphere.Density))
-				end
-				if prof.atmosphere.Haze then
-					safeSet(atmo, "Haze", math.max(atmo.Haze or 0, prof.atmosphere.Haze))
-				end
-				if prof.atmosphere.Glare then
-					safeSet(atmo, "Glare", math.max(atmo.Glare or 0, prof.atmosphere.Glare))
+				if prof.natural then
+					-- Estilos neutros: respetan la paleta del juego y solo refuerzan
+					-- niebla/glare cuando el perfil aporta más de lo que ya había
+					if prof.atmosphere.Density then
+						safeSet(atmo, "Density", math.max(atmo.Density or 0, prof.atmosphere.Density))
+					end
+					if prof.atmosphere.Haze then
+						safeSet(atmo, "Haze", math.max(atmo.Haze or 0, prof.atmosphere.Haze))
+					end
+					if prof.atmosphere.Glare then
+						safeSet(atmo, "Glare", math.max(atmo.Glare or 0, prof.atmosphere.Glare))
+					end
+				else
+					-- Estilos con tema: la atmósfera del juego se ajusta al look completo
+					-- (restoreBaseLighting la devuelve a su estado original al salir)
+					for k, v in pairs(prof.atmosphere) do
+						safeSet(atmo, k, v)
+					end
 				end
 			else
 				createEffect("Atmosphere", "Atmosphere", prof.atmosphere)
@@ -1083,12 +1324,17 @@ function setShaderProfile(name)
 		end
 		local L = prof.lighting
 		if L then
-			safeSet(Lighting, "Brightness", lightingOriginal.Brightness + (L.brightness or 0))
+			if L.brightness then
+				safeSet(Lighting, "Brightness", math.max(0.15, lightingOriginal.Brightness + L.brightness))
+			end
+			if L.exposure then
+				safeSet(Lighting, "ExposureCompensation", math.clamp(lightingOriginal.ExposureCompensation + L.exposure, -5, 5))
+			end
 			if L.diffuse then
-				safeSet(Lighting, "EnvironmentDiffuseScale", math.max(lightingOriginal.EnvironmentDiffuseScale or 0, L.diffuse))
+				safeSet(Lighting, "EnvironmentDiffuseScale", L.diffuse)
 			end
 			if L.specular then
-				safeSet(Lighting, "EnvironmentSpecularScale", math.max(lightingOriginal.EnvironmentSpecularScale or 0, L.specular))
+				safeSet(Lighting, "EnvironmentSpecularScale", L.specular)
 			end
 			if L.shadows ~= nil then
 				safeSet(Lighting, "GlobalShadows", L.shadows)
@@ -1098,7 +1344,13 @@ function setShaderProfile(name)
 			end
 			safeSet(Lighting, "PrioritizeLightingQuality", true)
 		end
+		if prof.ambient then
+			for k, v in pairs(prof.ambient) do
+				safeSet(Lighting, k, v)
+			end
+		end
 	end
+	applyShaderTime(prof)
 	if refreshUI then
 		refreshUI()
 	end
@@ -1117,11 +1369,16 @@ local TIME_PRESETS = {
 }
 local timeTween = nil
 
-function setTimePreset(name)
+function setTimePreset(name, fromShader)
 	local target = TIME_PRESETS[name]
 	if target == nil then
 		name = "original"
 		target = false
+	end
+	if not fromShader then
+		-- Elegir la hora a mano hace que el shader deje de controlarla (no la pisará al salir)
+		State.shaderTimePreset = nil
+		State.shaderTimeRestore = nil
 	end
 	State.timePreset = name
 	local clockTarget = target or lightingOriginal.ClockTime
@@ -1398,8 +1655,8 @@ panelGui = new("ScreenGui", {
 
 local root = new("Frame", {
 	Name = "Root",
-	Position = UDim2.fromOffset(18, 18),
-	Size = UDim2.new(0, 330, 0, 0),
+	Position = UDim2.fromOffset(16, 16),
+	Size = UDim2.new(0, 336, 0, 0),
 	AutomaticSize = Enum.AutomaticSize.Y,
 	BackgroundTransparency = 1,
 	Parent = panelGui,
@@ -1409,29 +1666,49 @@ card = new("Frame", {
 	Name = "Card",
 	Size = UDim2.new(1, 0, 0, 0),
 	AutomaticSize = Enum.AutomaticSize.Y,
-	BackgroundColor3 = COL.bg,
-	BackgroundTransparency = 0.03,
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0,
 	BorderSizePixel = 0,
 	Parent = root,
 })
-addCorner(card, 16)
-addStroke(card, COL.stroke, 1, 0.2)
-addPadding(card, 10, 12, 10, 12)
+addCorner(card, 18)
+addStroke(card, COL.stroke, 1, 0.35)
+addGradient(card, Color3.fromRGB(21, 25, 44), Color3.fromRGB(9, 11, 20), 90)
+addShadow(card, 22, 6, 0.45)
+addPadding(card, 10, 11, 10, 11)
 new("UIListLayout", {
 	FillDirection = Enum.FillDirection.Vertical,
 	SortOrder = Enum.SortOrder.LayoutOrder,
-	Padding = UDim.new(0, 5),
+	Padding = UDim.new(0, 4),
 	HorizontalAlignment = Enum.HorizontalAlignment.Center,
 	Parent = card,
 })
 
 -- ------------------------------------------------------------------ Header
-local header = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = 1, Parent = card })
-local dot = new("Frame", { Position = UDim2.new(0, 3, 0, 6), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = COL.accent, BorderSizePixel = 0, Parent = header })
-addCorner(dot, 4)
+local header = new("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1, LayoutOrder = 1, Parent = card })
+
+local logo = new("Frame", {
+	Position = UDim2.new(0, 0, 0, 2),
+	Size = UDim2.fromOffset(30, 30),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BorderSizePixel = 0,
+	Parent = header,
+})
+addCorner(logo, 10)
+addGradient(logo, COL.accent, COL.accent2, 45)
 new("TextLabel", {
-	Position = UDim2.new(0, 17, 0, -1),
-	Size = UDim2.new(1, -52, 0, 19),
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold,
+	TextSize = 14,
+	TextColor3 = COL.text,
+	Text = "🎬",
+	Parent = logo,
+})
+
+new("TextLabel", {
+	Position = UDim2.new(0, 38, 0, 0),
+	Size = UDim2.new(1, -72, 0, 19),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
 	TextSize = 15,
@@ -1441,14 +1718,14 @@ new("TextLabel", {
 	Parent = header,
 })
 new("TextLabel", {
-	Position = UDim2.new(0, 17, 0, 16),
-	Size = UDim2.new(1, -52, 0, 14),
+	Position = UDim2.new(0, 38, 0, 17),
+	Size = UDim2.new(1, -72, 0, 14),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextSize = 10,
 	TextColor3 = COL.muted,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Estudio de video para Roblox",
+	Text = "Estudio de cámara y video",
 	Parent = header,
 })
 
@@ -1466,7 +1743,27 @@ local collapseBtn = new("TextButton", {
 	ZIndex = 2,
 	Parent = header,
 })
-addCorner(collapseBtn, 8)
+addCorner(collapseBtn, 9)
+addStroke(collapseBtn, COL.stroke, 1, 0.4)
+collapseBtn.MouseEnter:Connect(function()
+	collapseBtn.BackgroundColor3 = COL.panelHi
+	collapseBtn.TextColor3 = COL.text
+end)
+collapseBtn.MouseLeave:Connect(function()
+	collapseBtn.BackgroundColor3 = COL.panel
+	collapseBtn.TextColor3 = COL.muted
+end)
+
+-- Línea de acento bajo el encabezado
+local headerLine = new("Frame", {
+	Position = UDim2.new(0, 0, 1, -1),
+	Size = UDim2.new(1, 0, 0, 1),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0.6,
+	BorderSizePixel = 0,
+	Parent = header,
+})
+addGradient(headerLine, COL.accent, COL.accent2, 0)
 
 local dragZone = new("TextButton", {
 	Size = UDim2.new(1, -36, 1, 0),
@@ -1478,39 +1775,62 @@ local dragZone = new("TextButton", {
 
 bubble = new("TextButton", {
 	Name = "Bubble",
-	Size = UDim2.fromOffset(48, 48),
-	BackgroundColor3 = COL.accent,
+	Size = UDim2.fromOffset(52, 52),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
 	Font = Enum.Font.GothamBold,
-	TextSize = 18,
-	TextColor3 = COL.accentDark,
+	TextSize = 20,
+	TextColor3 = COL.text,
 	Text = "🎬",
 	Visible = false,
 	Parent = root,
 })
-addCorner(bubble, 14)
+addCorner(bubble, 26)
+addGradient(bubble, COL.accent, COL.accent2, 45)
+addStroke(bubble, COL.text, 1, 0.55)
+addShadow(bubble, 14, 4, 0.5)
 
 -- ------------------------------------------------------------- Componentes
 local function makeButton(opts)
-	local height = opts.height or 28
+	local height = opts.height or 26
+	local accent = opts.accent or COL.accent
+	local isThemed = opts.accent ~= nil
 	local btn = new("TextButton", {
 		Name = opts.name or "Btn",
 		Size = opts.size or UDim2.new(1, 0, 0, height),
-		BackgroundColor3 = COL.panel,
+		BackgroundColor3 = opts.danger and COL.dangerBg or COL.panel,
 		BorderSizePixel = 0,
 		AutoButtonColor = false,
 		Text = "",
 		Parent = opts.parent,
 	})
 	addCorner(btn, 9)
-	local stroke = addStroke(btn, COL.stroke, 1, 0.3)
+	local stroke = addStroke(btn, opts.danger and COL.danger or COL.stroke, 1, 0.35)
 	local hasKey = opts.key ~= nil
+
+	-- Punto de color del tema (solo botones temáticos, sin tecla)
+	local dot
+	if isThemed then
+		dot = new("Frame", {
+			Name = "Dot",
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 8, 0.5, 0),
+			Size = UDim2.fromOffset(7, 7),
+			BackgroundColor3 = accent,
+			BorderSizePixel = 0,
+			Parent = btn,
+		})
+		addCorner(dot, 4)
+	end
+
+	local textLeft = hasKey and 9 or (isThemed and 20 or 6)
+	local textRight = hasKey and -40 or (isThemed and -10 or -7)
 	local label = new("TextLabel", {
 		Name = "Label",
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0, hasKey and 9 or 5, 0, 0),
-		Size = UDim2.new(1, hasKey and -44 or -10, 1, 0),
+		Position = UDim2.new(0, textLeft, 0, 0),
+		Size = UDim2.new(1, textRight, 1, 0),
 		Font = Enum.Font.GothamMedium,
 		TextSize = opts.textSize or 12,
 		TextColor3 = opts.danger and COL.danger or COL.text,
@@ -1524,8 +1844,8 @@ local function makeButton(opts)
 		badge = new("TextLabel", {
 			Name = "Key",
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -6, 0.5, 0),
-			Size = UDim2.new(0, 24, 0, 17),
+			Position = UDim2.new(1, -5, 0.5, 0),
+			Size = UDim2.fromOffset(21, 16),
 			BackgroundColor3 = COL.bg,
 			BackgroundTransparency = 0.1,
 			BorderSizePixel = 0,
@@ -1543,19 +1863,30 @@ local function makeButton(opts)
 	local obj = {}
 	local function paint()
 		if active then
-			btn.BackgroundColor3 = COL.accent
-			stroke.Color = COL.accent
+			btn.BackgroundColor3 = accent
+			stroke.Color = accent
 			stroke.Transparency = 0
 			label.TextColor3 = COL.accentDark
+			if dot then
+				dot.BackgroundColor3 = COL.accentDark
+			end
 			if badge then
 				badge.BackgroundColor3 = COL.accentDark
-				badge.TextColor3 = COL.accent
+				badge.TextColor3 = accent
 			end
+		elseif opts.danger then
+			btn.BackgroundColor3 = hovered and COL.dangerBgHi or COL.dangerBg
+			stroke.Color = COL.danger
+			stroke.Transparency = hovered and 0.1 or 0.5
+			label.TextColor3 = COL.danger
 		else
 			btn.BackgroundColor3 = hovered and COL.panelHi or COL.panel
-			stroke.Color = COL.stroke
-			stroke.Transparency = hovered and 0.05 or 0.3
-			label.TextColor3 = opts.danger and COL.danger or COL.text
+			stroke.Color = (hovered and isThemed) and accent or COL.stroke
+			stroke.Transparency = hovered and 0.05 or 0.35
+			label.TextColor3 = COL.text
+			if dot then
+				dot.BackgroundColor3 = accent
+			end
 			if badge then
 				badge.BackgroundColor3 = COL.bg
 				badge.TextColor3 = COL.muted
@@ -1584,22 +1915,39 @@ local function makeButton(opts)
 end
 
 local function makeSectionLabel(text, order)
-	return new("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 14),
+	local row = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 13),
+		BackgroundTransparency = 1,
+		LayoutOrder = order,
+		Parent = card,
+	})
+	local pill = new("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 1, 0.5, 0),
+		Size = UDim2.fromOffset(3, 10),
+		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	addCorner(pill, 2)
+	addGradient(pill, COL.accent, COL.accent2, 90)
+	new("TextLabel", {
+		Position = UDim2.new(0, 9, 0, 0),
+		Size = UDim2.new(1, -9, 1, 0),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		TextSize = 10,
 		TextColor3 = COL.muted,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = text,
-		LayoutOrder = order,
-		Parent = card,
+		Parent = row,
 	})
+	return row
 end
 
 local function makeGrid(order, defs, cols, rowH, gap, textSize)
-	gap = gap or 5
-	rowH = rowH or 28
+	gap = gap or 4
+	rowH = rowH or 26
 	local rows = math.ceil(#defs / cols)
 	local frame = new("Frame", {
 		Size = UDim2.new(1, 0, 0, rows * rowH + (rows - 1) * gap),
@@ -1623,6 +1971,7 @@ local function makeGrid(order, defs, cols, rowH, gap, textSize)
 			parent = frame,
 			text = def.text,
 			key = def.key,
+			accent = def.accent,
 			textSize = def.textSize or textSize or 12,
 			onClick = def.onClick,
 		})
@@ -1634,7 +1983,7 @@ end
 
 local function makeSlider(opts)
 	local frame = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = UDim2.new(1, 0, 0, 32),
 		BackgroundTransparency = 1,
 		LayoutOrder = opts.layoutOrder or 0,
 		Parent = card,
@@ -1663,15 +2012,16 @@ local function makeSlider(opts)
 		Parent = frame,
 	})
 	local track = new("Frame", {
-		Position = UDim2.new(0, 8, 0, 23),
+		Position = UDim2.new(0, 8, 0, 22),
 		Size = UDim2.new(1, -16, 0, 5),
 		BackgroundColor3 = COL.panelHi,
 		BorderSizePixel = 0,
 		Parent = frame,
 	})
 	addCorner(track, 3)
-	local fill = new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = COL.accent, BorderSizePixel = 0, Parent = track })
+	local fill = new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0, Parent = track })
 	addCorner(fill, 3)
+	addGradient(fill, COL.accent, COL.accent2, 0)
 	local knob = new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, 0, 0.5, 0),
@@ -1684,8 +2034,8 @@ local function makeSlider(opts)
 	addCorner(knob, 7)
 	addStroke(knob, COL.accent, 2, 0)
 	local hit = new("TextButton", {
-		Position = UDim2.new(0, 0, 0, 13),
-		Size = UDim2.new(1, 0, 0, 21),
+		Position = UDim2.new(0, 0, 0, 12),
+		Size = UDim2.new(1, 0, 0, 20),
 		BackgroundTransparency = 1,
 		AutoButtonColor = false,
 		Text = "",
@@ -1789,7 +2139,7 @@ do
 	local _, btns = makeGrid(11, {
 		{ text = "Free Cam", key = "F", onClick = function() toggleFreecam() end },
 		{ text = "Low Cam", key = "C", onClick = function() toggleLowcam() end },
-	}, 2, 28, 5, 12)
+	}, 2, 26, 4, 12)
 	btnFree, btnLow = btns[1], btns[2]
 end
 
@@ -1822,15 +2172,30 @@ hintLabel = new("TextLabel", {
 })
 
 -- ---------------------------------------------------------------- SHADERS
-makeSectionLabel("SHADERS · CALIDAD DE IMAGEN", 20)
+makeSectionLabel("SHADERS · CALIDAD Y ESTILOS", 20)
 do
 	local _, btns = makeGrid(21, {
 		{ text = "Apagado", onClick = function() setShaderProfile("off") end },
 		{ text = "Bajo", onClick = function() setShaderProfile("low") end },
 		{ text = "Medio", onClick = function() setShaderProfile("mid") end },
 		{ text = "Super Max", onClick = function() setShaderProfile("max") end },
-	}, 4, 28, 4, 11)
-	shaderBtns = { off = btns[1], low = btns[2], mid = btns[3], max = btns[4] }
+	}, 4, 26, 4, 11)
+	local _, themed = makeGrid(22, {
+		{ text = "Atardecer", accent = Color3.fromRGB(255, 164, 92), onClick = function() setShaderProfile("atardecer") end },
+		{ text = "Nevado", accent = Color3.fromRGB(150, 214, 255), onClick = function() setShaderProfile("nevado") end },
+		{ text = "Neblina terrorífica", accent = Color3.fromRGB(130, 214, 168), onClick = function() setShaderProfile("terror") end },
+		{ text = "Primavera rosa", accent = Color3.fromRGB(255, 158, 204), onClick = function() setShaderProfile("primavera") end },
+	}, 2, 26, 4, 11)
+	shaderBtns = {
+		off = btns[1],
+		low = btns[2],
+		mid = btns[3],
+		max = btns[4],
+		atardecer = themed[1],
+		nevado = themed[2],
+		terror = themed[3],
+		primavera = themed[4],
+	}
 end
 
 -- ------------------------------------------------------------ HORA DEL DÍA
@@ -1843,7 +2208,7 @@ do
 		{ text = "Mediodía", onClick = function() setTimePreset("mediodia") end },
 		{ text = "Atardecer", onClick = function() setTimePreset("atardecer") end },
 		{ text = "Noche", onClick = function() setTimePreset("noche") end },
-	}, 3, 27, 5, 11)
+	}, 3, 26, 4, 11)
 	timeBtns = {
 		original = btns[1],
 		amanecer = btns[2],
@@ -1860,7 +2225,7 @@ do
 	local _, btns = makeGrid(41, {
 		{ text = "Volar", key = "V", onClick = function() toggleFly() end },
 		{ text = "Tropiezo", key = "T", onClick = function() doTrip() end },
-	}, 2, 28, 5, 12)
+	}, 2, 26, 4, 12)
 	btnFly = btns[1]
 end
 
@@ -1889,7 +2254,7 @@ do
 				refreshUI()
 			end,
 		},
-	}, 2, 28, 5, 11)
+	}, 2, 26, 4, 11)
 	btnClean, btnBars = btnsA[1], btnsA[2]
 
 	local _, btnsB = makeGrid(52, {
@@ -1902,7 +2267,7 @@ do
 				refreshUI()
 			end,
 		},
-	}, 2, 28, 5, 12)
+	}, 2, 26, 4, 12)
 	btnDOF, btnVig = btnsB[1], btnsB[2]
 
 	local _, btnsC = makeGrid(53, {
@@ -1913,7 +2278,7 @@ do
 				refreshUI()
 			end,
 		},
-	}, 1, 28, 5, 12)
+	}, 1, 26, 4, 12)
 	btnHand = btnsC[1]
 end
 
@@ -1921,7 +2286,7 @@ resetBtn = makeButton({
 	parent = card,
 	text = "Restablecer todo",
 	danger = true,
-	height = 28,
+	height = 26,
 	onClick = function()
 		resetAll()
 	end,
