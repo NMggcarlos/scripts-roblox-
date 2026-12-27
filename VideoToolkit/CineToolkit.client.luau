@@ -29,12 +29,15 @@
 
 	SHADERS
 		Post-procesado del cliente (Bloom, SunRays, Atmosphere y ColorCorrection
-		con prefijo VTX_) + iluminación (Brightness, exposición, ambiente y
-		ColorShift). Los estilos con tema (Atardecer, Nevado, Neblina terrorífica
-		y Primavera rosa) ajustan también la hora del día y se restauran al
-		salir. Para lucirlos: Lighting > LightingStyle = Realistic (o
-		Technology = Future), PrioritizeLightingQuality y gráficos altos.
-		No es ray tracing real; es un look cinematográfico.
+		con prefijo VTX_) + iluminación realista: LightingStyle = Realistic,
+		PrioritizeLightingQuality, sombras suaves, luz de cielo
+		(EnvironmentDiffuseScale) y reflejos de entorno (EnvironmentSpecularScale).
+		Look natural sin neón: Bloom solo en luces muy intensas, saturación sin
+		subir y rayos de sol tenues. Cambiar de shader reconstruye todo desde la
+		foto base (no se acumulan efectos ni valores). Los estilos con tema
+		(Atardecer, Nevado, Neblina terrorífica y Primavera rosa) ajustan también
+		la hora del día y se restauran al salir. No es ray tracing real; es un
+		look cinematográfico realista.
 
 	TROPIEZO
 		Pulsa T en el suelo para tropezar y caer de bruces (~1.6 s). Si estás
@@ -191,6 +194,16 @@ end
 --==========================================================================
 -- VALORES ORIGINALES (para restaurar)
 --==========================================================================
+-- LightingStyle (Realistic / Soft) existe en versiones recientes de Roblox; si no
+-- está disponible se omite sin romper nada.
+local hasLightingStyle = false
+do
+	local ok, value = pcall(function()
+		return Lighting.LightingStyle
+	end)
+	hasLightingStyle = ok and value ~= nil
+end
+
 local lightingOriginal = {
 	Brightness = Lighting.Brightness,
 	ClockTime = Lighting.ClockTime,
@@ -206,6 +219,9 @@ local lightingOriginal = {
 	ColorShift_Top = Lighting.ColorShift_Top,
 	ColorShift_Bottom = Lighting.ColorShift_Bottom,
 }
+if hasLightingStyle then
+	lightingOriginal.LightingStyle = Lighting.LightingStyle
+end
 
 local savedFov = 70
 do
@@ -1096,97 +1112,115 @@ local DOF_NAME = FX_PREFIX .. "DOF"
 -- Cada perfil puede combinar:
 --   bloom / rays / cc / atmosphere : efectos de post-procesado (prefijo VTX_)
 --   lighting   : brightness y exposure son DELTAS sobre la iluminación original
---                (clamp de seguridad); diffuse, specular, shadows y softness son valores finales
+--                (clamp de seguridad); diffuse, specular, shadows y softness son valores
+--                finales (en perfiles natural, diffuse/specular son MÍNIMOS: nunca bajan
+--                lo que el juego ya tuviera)
 --   ambient    : Ambient, OutdoorAmbient, ColorShift_Top y ColorShift_Bottom (valor final)
 --   timeKey    : hora del día que impone el estilo (debe existir en TIME_PRESETS); al
 --                salir se devuelve la hora que tuviera el usuario
 --   natural = true : estilos neutros que respetan la paleta de la atmósfera del juego
+--
+-- Criterio realista (nada de neón):
+--   * Bloom con umbral alto (>= 0.955): solo resplandecen luces muy intensas.
+--   * La saturación no se sube (0 o ligeramente negativa) y los tintes son casi neutros.
+--   * Rayos de sol tenues y atmósfera con Glare/Haze moderados.
+--   * El realismo viene de la iluminación: LightingStyle Realistic (sombras suaves
+--     reales), PrioritizeLightingQuality, luz de cielo (EnvironmentDiffuseScale) y
+--     reflejos de entorno (EnvironmentSpecularScale).
 local SHADER_PROFILES = {
 	-- ---------------------------------------------------------- Neutros
 	low = {
+		-- Limpio y natural: casi como el juego, con mejor luz de cielo y reflejos
 		natural = true,
-		bloom = { Intensity = 0.10, Size = 18, Threshold = 0.97 },
-		cc = { Contrast = 0.06, Saturation = 0.07, TintColor = Color3.fromRGB(255, 252, 248) },
-		lighting = { brightness = 0.02 },
+		bloom = { Intensity = 0.05, Size = 14, Threshold = 0.985 },
+		cc = { Contrast = 0.03, Saturation = 0.00, TintColor = Color3.fromRGB(255, 252, 248) },
+		lighting = { brightness = 0.00, diffuse = 0.25, specular = 0.50, shadows = true, softness = 0.20 },
 	},
 	mid = {
+		-- Cinematográfico natural: algo más de contraste, perspectiva aérea sutil
 		natural = true,
-		bloom = { Intensity = 0.18, Size = 26, Threshold = 0.94 },
-		rays = { Intensity = 0.06, Spread = 0.8 },
-		atmosphere = { Density = 0.14, Offset = 0.05, Color = Color3.fromRGB(206, 222, 248), Decay = Color3.fromRGB(118, 128, 148), Glare = 0.06, Haze = 1.0 },
-		cc = { Contrast = 0.10, Saturation = 0.11, TintColor = Color3.fromRGB(255, 250, 244) },
-		lighting = { brightness = 0.05, exposure = 0.02, shadows = true, softness = 0.16 },
+		bloom = { Intensity = 0.08, Size = 18, Threshold = 0.975 },
+		rays = { Intensity = 0.03, Spread = 0.75 },
+		atmosphere = { Density = 0.12, Offset = 0.05, Color = Color3.fromRGB(198, 212, 232), Decay = Color3.fromRGB(102, 110, 128), Glare = 0.02, Haze = 0.8 },
+		cc = { Contrast = 0.06, Saturation = -0.01, TintColor = Color3.fromRGB(255, 250, 245) },
+		lighting = { brightness = 0.02, exposure = 0.01, diffuse = 0.50, specular = 0.75, shadows = true, softness = 0.18 },
 	},
 	max = {
+		-- Super Max: el look más pulido y realista (luz de cielo y reflejos completos)
 		natural = true,
-		bloom = { Intensity = 0.26, Size = 32, Threshold = 0.92 },
-		rays = { Intensity = 0.11, Spread = 0.95 },
-		atmosphere = { Density = 0.18, Offset = 0.06, Color = Color3.fromRGB(208, 224, 252), Decay = Color3.fromRGB(100, 110, 134), Glare = 0.11, Haze = 1.35 },
-		cc = { Contrast = 0.15, Saturation = 0.16, TintColor = Color3.fromRGB(255, 247, 238) },
-		lighting = { brightness = 0.08, exposure = 0.03, shadows = true, softness = 0.12 },
+		bloom = { Intensity = 0.12, Size = 22, Threshold = 0.965 },
+		rays = { Intensity = 0.05, Spread = 0.85 },
+		atmosphere = { Density = 0.16, Offset = 0.06, Color = Color3.fromRGB(196, 212, 234), Decay = Color3.fromRGB(92, 100, 120), Glare = 0.04, Haze = 1.1 },
+		cc = { Contrast = 0.09, Saturation = -0.02, TintColor = Color3.fromRGB(253, 249, 243) },
+		lighting = { brightness = 0.04, exposure = 0.02, diffuse = 0.75, specular = 1.00, shadows = true, softness = 0.15 },
 	},
 
 	-- ---------------------------------------------------------- Temáticos
+	-- Paletas de hora real: luz cálida y suave al atardecer, nublado frío en
+	-- invierno, noche neblinosa desaturada y mañana pastel. Ambiente y ColorShift
+	-- moderados (sin tintes saturados que pinten todo de neón).
 	atardecer = {
-		-- Sol bajo, rayos dorados, cielo naranja-violeta y resplandor cálido
+		-- Hora dorada: sol bajo, calidez suave y sombras alargadas
 		timeKey = "atardecer",
-		bloom = { Intensity = 0.22, Size = 30, Threshold = 0.92 },
-		rays = { Intensity = 0.22, Spread = 1.0 },
-		atmosphere = { Density = 0.30, Offset = 0.15, Color = Color3.fromRGB(255, 190, 135), Decay = Color3.fromRGB(166, 92, 118), Glare = 0.42, Haze = 2.4 },
-		cc = { Contrast = 0.10, Saturation = 0.16, TintColor = Color3.fromRGB(255, 236, 214) },
+		bloom = { Intensity = 0.10, Size = 22, Threshold = 0.955 },
+		rays = { Intensity = 0.10, Spread = 0.9 },
+		atmosphere = { Density = 0.26, Offset = 0.10, Color = Color3.fromRGB(255, 204, 158), Decay = Color3.fromRGB(146, 108, 134), Glare = 0.18, Haze = 1.6 },
+		cc = { Contrast = 0.05, Saturation = 0.02, TintColor = Color3.fromRGB(255, 244, 232) },
 		ambient = {
-			Ambient = Color3.fromRGB(88, 62, 72),
-			OutdoorAmbient = Color3.fromRGB(150, 110, 105),
-			ColorShift_Top = Color3.fromRGB(255, 160, 95),
-			ColorShift_Bottom = Color3.fromRGB(120, 80, 140),
+			Ambient = Color3.fromRGB(84, 68, 74),
+			OutdoorAmbient = Color3.fromRGB(130, 104, 104),
+			ColorShift_Top = Color3.fromRGB(192, 140, 108),
+			ColorShift_Bottom = Color3.fromRGB(90, 80, 110),
 		},
-		lighting = { brightness = 0.08, exposure = 0.05, diffuse = 0.8, specular = 1.0, shadows = true, softness = 0.2 },
+		lighting = { brightness = 0.02, exposure = 0.00, diffuse = 0.70, specular = 0.90, shadows = true, softness = 0.22 },
 	},
 	nevado = {
-		-- Invierno nublado: niebla azul-blanca, luz fría y sombras suaves
+		-- Invierno nublado: luz fría y difusa, niebla azul-blanca y sombras muy suaves
 		timeKey = "manana",
-		bloom = { Intensity = 0.14, Size = 28, Threshold = 0.94 },
-		rays = { Intensity = 0.05, Spread = 0.9 },
-		atmosphere = { Density = 0.32, Offset = 0.07, Color = Color3.fromRGB(228, 240, 255), Decay = Color3.fromRGB(170, 188, 212), Glare = 0.10, Haze = 2.6 },
-		cc = { Contrast = 0.06, Saturation = -0.10, TintColor = Color3.fromRGB(232, 242, 255) },
+		bloom = { Intensity = 0.06, Size = 20, Threshold = 0.975 },
+		rays = { Intensity = 0.02, Spread = 0.8 },
+		atmosphere = { Density = 0.30, Offset = 0.06, Color = Color3.fromRGB(222, 232, 244), Decay = Color3.fromRGB(158, 172, 192), Glare = 0.04, Haze = 1.9 },
+		cc = { Contrast = 0.04, Saturation = -0.08, TintColor = Color3.fromRGB(240, 246, 255) },
 		ambient = {
-			Ambient = Color3.fromRGB(135, 150, 175),
-			OutdoorAmbient = Color3.fromRGB(185, 200, 225),
-			ColorShift_Top = Color3.fromRGB(215, 230, 255),
-			ColorShift_Bottom = Color3.fromRGB(190, 205, 235),
+			Ambient = Color3.fromRGB(120, 132, 150),
+			OutdoorAmbient = Color3.fromRGB(168, 180, 198),
+			ColorShift_Top = Color3.fromRGB(205, 218, 236),
+			ColorShift_Bottom = Color3.fromRGB(170, 184, 208),
 		},
-		lighting = { brightness = 0.10, exposure = 0.03, diffuse = 0.9, specular = 0.55, shadows = true, softness = 0.32 },
+		lighting = { brightness = 0.04, exposure = 0.02, diffuse = 0.80, specular = 0.45, shadows = true, softness = 0.36 },
 	},
 	terror = {
-		-- Noche cerrada, neblina densa verdosa, sin sol, alto contraste y desaturado
+		-- Noche cerrada con niebla densa: oscuro, desaturado y sin resplandor
 		timeKey = "noche",
-		bloom = { Intensity = 0.06, Size = 24, Threshold = 0.98 },
-		atmosphere = { Density = 0.46, Offset = 0.18, Color = Color3.fromRGB(92, 110, 102), Decay = Color3.fromRGB(32, 40, 38), Glare = 0.03, Haze = 3.4 },
-		cc = { Contrast = 0.18, Saturation = -0.32, TintColor = Color3.fromRGB(200, 222, 208) },
+		bloom = { Intensity = 0.03, Size = 18, Threshold = 0.985 },
+		atmosphere = { Density = 0.40, Offset = 0.14, Color = Color3.fromRGB(96, 108, 104), Decay = Color3.fromRGB(30, 36, 36), Glare = 0.00, Haze = 2.4 },
+		cc = { Contrast = 0.12, Saturation = -0.28, TintColor = Color3.fromRGB(226, 234, 230) },
 		ambient = {
-			Ambient = Color3.fromRGB(18, 24, 22),
-			OutdoorAmbient = Color3.fromRGB(38, 48, 44),
-			ColorShift_Top = Color3.fromRGB(120, 145, 130),
-			ColorShift_Bottom = Color3.fromRGB(10, 14, 12),
+			Ambient = Color3.fromRGB(26, 31, 30),
+			OutdoorAmbient = Color3.fromRGB(48, 56, 54),
+			ColorShift_Top = Color3.fromRGB(86, 102, 96),
+			ColorShift_Bottom = Color3.fromRGB(14, 18, 17),
 		},
-		lighting = { brightness = -0.7, exposure = -0.35, diffuse = 0.12, specular = 0.08, shadows = true, softness = 0.08 },
+		lighting = { brightness = -0.55, exposure = -0.30, diffuse = 0.30, specular = 0.18, shadows = true, softness = 0.10 },
 	},
 	primavera = {
-		-- Mañana pastel: atmósfera rosa, rayos suaves y ambiente cálido
+		-- Mañana de primavera: luz limpia con un matiz pastel suave
 		timeKey = "manana",
-		bloom = { Intensity = 0.20, Size = 30, Threshold = 0.92 },
-		rays = { Intensity = 0.10, Spread = 0.9 },
-		atmosphere = { Density = 0.24, Offset = 0.08, Color = Color3.fromRGB(255, 205, 225), Decay = Color3.fromRGB(230, 160, 196), Glare = 0.22, Haze = 1.8 },
-		cc = { Contrast = 0.05, Saturation = 0.14, TintColor = Color3.fromRGB(255, 230, 242) },
+		bloom = { Intensity = 0.08, Size = 22, Threshold = 0.965 },
+		rays = { Intensity = 0.05, Spread = 0.85 },
+		atmosphere = { Density = 0.22, Offset = 0.07, Color = Color3.fromRGB(250, 224, 234), Decay = Color3.fromRGB(212, 178, 198), Glare = 0.08, Haze = 1.3 },
+		cc = { Contrast = 0.03, Saturation = 0.02, TintColor = Color3.fromRGB(255, 244, 249) },
 		ambient = {
-			Ambient = Color3.fromRGB(145, 118, 138),
-			OutdoorAmbient = Color3.fromRGB(205, 165, 190),
-			ColorShift_Top = Color3.fromRGB(255, 205, 230),
-			ColorShift_Bottom = Color3.fromRGB(240, 180, 215),
+			Ambient = Color3.fromRGB(128, 116, 126),
+			OutdoorAmbient = Color3.fromRGB(192, 170, 182),
+			ColorShift_Top = Color3.fromRGB(236, 208, 222),
+			ColorShift_Bottom = Color3.fromRGB(214, 190, 206),
 		},
-		lighting = { brightness = 0.06, exposure = 0.02, diffuse = 0.85, specular = 0.75, shadows = true, softness = 0.24 },
+		lighting = { brightness = 0.03, exposure = 0.00, diffuse = 0.70, specular = 0.65, shadows = true, softness = 0.26 },
 	},
 }
+
+local activeEffects = {}
 
 local function createEffect(className, name, props)
 	local e = Instance.new(className)
@@ -1197,12 +1231,39 @@ local function createEffect(className, name, props)
 		end
 	end
 	e.Parent = Lighting
+	-- El DOF es un extra independiente y sobrevive a los cambios de shader
+	if name ~= "DOF" then
+		activeEffects[e] = true
+	end
 	return e
 end
 
+local function isShaderEffect(ch)
+	return ch.Name:sub(1, #FX_PREFIX) == FX_PREFIX and ch.Name ~= DOF_NAME
+end
+
+-- Elimina TODOS los efectos de shader propios (nunca el DOF). Se desactivan y se
+-- desemparentan antes de Destroy para que dejen de renderizar en el acto aunque
+-- el motor difiera la destrucción: así nunca se acumulan Bloom/ColorCorrection.
 local function destroyOwnEffects()
 	for _, ch in ipairs(Lighting:GetChildren()) do
-		if ch.Name:sub(1, #FX_PREFIX) == FX_PREFIX and ch.Name ~= DOF_NAME then
+		if isShaderEffect(ch) then
+			safeSet(ch, "Enabled", false)
+			ch.Parent = nil
+			ch:Destroy()
+		end
+	end
+	table.clear(activeEffects)
+end
+
+-- Barrido de seguridad: destruye cualquier VTX_ de shader que no pertenezca a la
+-- aplicación actual (restos de una copia anterior del script, script duplicado o
+-- destrucciones diferidas del motor). Se puede llamar en cualquier momento.
+local function purgeStaleEffects()
+	for _, ch in ipairs(Lighting:GetChildren()) do
+		if isShaderEffect(ch) and activeEffects[ch] ~= true then
+			safeSet(ch, "Enabled", false)
+			ch.Parent = nil
 			ch:Destroy()
 		end
 	end
@@ -1216,38 +1277,67 @@ local function findGameAtmosphere()
 	for _, ch in ipairs(Lighting:GetChildren()) do
 		if ch:IsA("Atmosphere") and ch.Name:sub(1, #FX_PREFIX) ~= FX_PREFIX then
 			gameAtmosphere = ch
-			if not atmosphereOriginal then
-				atmosphereOriginal = snapshotAtmosphere(ch)
-			end
 			return ch
 		end
 	end
 	return nil
 end
 
+-- Campos de Lighting que tocan los shaders: se restauran SIEMPRE desde la foto base
+local SHADER_LIGHTING_FIELDS = {
+	"Brightness",
+	"EnvironmentDiffuseScale",
+	"EnvironmentSpecularScale",
+	"ExposureCompensation",
+	"GlobalShadows",
+	"ShadowSoftness",
+	"PrioritizeLightingQuality",
+	"Ambient",
+	"OutdoorAmbient",
+	"ColorShift_Top",
+	"ColorShift_Bottom",
+}
+
+-- Refresca la foto base (Lighting + atmósfera del juego). Solo debe llamarse sin
+-- ningún shader activo: así se respetan los cambios que el juego haya hecho
+-- mientras estaba apagado y ninguna aplicación se suma a la anterior.
+local function captureBaseline()
+	for _, field in ipairs(SHADER_LIGHTING_FIELDS) do
+		local ok, value = pcall(function()
+			return Lighting[field]
+		end)
+		if ok and value ~= nil then
+			lightingOriginal[field] = value
+		end
+	end
+	if hasLightingStyle then
+		local ok, value = pcall(function()
+			return Lighting.LightingStyle
+		end)
+		if ok and value ~= nil then
+			lightingOriginal.LightingStyle = value
+		end
+	end
+	local atmo = findGameAtmosphere()
+	if atmo then
+		atmosphereOriginal = snapshotAtmosphere(atmo)
+	end
+end
+
 local function restoreBaseLighting()
-	safeSet(Lighting, "Brightness", lightingOriginal.Brightness)
-	safeSet(Lighting, "EnvironmentDiffuseScale", lightingOriginal.EnvironmentDiffuseScale)
-	safeSet(Lighting, "EnvironmentSpecularScale", lightingOriginal.EnvironmentSpecularScale)
-	safeSet(Lighting, "ExposureCompensation", lightingOriginal.ExposureCompensation)
-	safeSet(Lighting, "GlobalShadows", lightingOriginal.GlobalShadows)
-	safeSet(Lighting, "ShadowSoftness", lightingOriginal.ShadowSoftness)
-	safeSet(Lighting, "PrioritizeLightingQuality", lightingOriginal.PrioritizeLightingQuality)
-	if lightingOriginal.Ambient ~= nil then
-		safeSet(Lighting, "Ambient", lightingOriginal.Ambient)
+	for _, field in ipairs(SHADER_LIGHTING_FIELDS) do
+		local value = lightingOriginal[field]
+		if value ~= nil then
+			safeSet(Lighting, field, value)
+		end
 	end
-	if lightingOriginal.OutdoorAmbient ~= nil then
-		safeSet(Lighting, "OutdoorAmbient", lightingOriginal.OutdoorAmbient)
+	if hasLightingStyle and lightingOriginal.LightingStyle ~= nil then
+		safeSet(Lighting, "LightingStyle", lightingOriginal.LightingStyle)
 	end
-	if lightingOriginal.ColorShift_Top ~= nil then
-		safeSet(Lighting, "ColorShift_Top", lightingOriginal.ColorShift_Top)
-	end
-	if lightingOriginal.ColorShift_Bottom ~= nil then
-		safeSet(Lighting, "ColorShift_Bottom", lightingOriginal.ColorShift_Bottom)
-	end
-	if gameAtmosphere and atmosphereOriginal and gameAtmosphere.Parent == Lighting then
+	local atmo = findGameAtmosphere()
+	if atmo and atmosphereOriginal then
 		for k, v in pairs(atmosphereOriginal) do
-			safeSet(gameAtmosphere, k, v)
+			safeSet(atmo, k, v)
 		end
 	end
 end
@@ -1274,18 +1364,18 @@ function setShaderProfile(name)
 		name = "off"
 	end
 	local wasOff = State.shader == "off"
-	State.shader = name
-	destroyOwnEffects()
-	-- Si no había shader activo, refrescamos la foto de la atmósfera del juego para no
-	-- pisar cambios que el juego haya hecho mientras el shader estaba apagado.
-	if wasOff then
-		local current = findGameAtmosphere()
-		if current then
-			atmosphereOriginal = snapshotAtmosphere(current)
-		end
-	end
-	restoreBaseLighting()
 	local prof = SHADER_PROFILES[name]
+	-- Al salir de "Apagado" se refresca la foto base (Lighting + atmósfera del juego)
+	-- para respetar lo que el juego haya cambiado mientras el shader estaba apagado.
+	if wasOff then
+		captureBaseline()
+	end
+	State.shader = name
+	-- 1) Quitar TODO lo anterior y volver siempre a la foto base: cambiar de shader
+	--    (o reaplicar el mismo) es idempotente y nada se acumula entre cambios.
+	destroyOwnEffects()
+	restoreBaseLighting()
+	-- 2) Aplicar el perfil desde cero
 	if prof then
 		if prof.bloom then
 			createEffect("BloomEffect", "Bloom", prof.bloom)
@@ -1331,10 +1421,20 @@ function setShaderProfile(name)
 				safeSet(Lighting, "ExposureCompensation", math.clamp(lightingOriginal.ExposureCompensation + L.exposure, -5, 5))
 			end
 			if L.diffuse then
-				safeSet(Lighting, "EnvironmentDiffuseScale", L.diffuse)
+				local diffuse = L.diffuse
+				if prof.natural then
+					-- En los neutros la luz de cielo y los reflejos solo suben hasta el
+					-- mínimo realista: nunca se bajan si el juego ya los tenía más altos
+					diffuse = math.max(lightingOriginal.EnvironmentDiffuseScale or 0, diffuse)
+				end
+				safeSet(Lighting, "EnvironmentDiffuseScale", diffuse)
 			end
 			if L.specular then
-				safeSet(Lighting, "EnvironmentSpecularScale", L.specular)
+				local specular = L.specular
+				if prof.natural then
+					specular = math.max(lightingOriginal.EnvironmentSpecularScale or 0, specular)
+				end
+				safeSet(Lighting, "EnvironmentSpecularScale", specular)
 			end
 			if L.shadows ~= nil then
 				safeSet(Lighting, "GlobalShadows", L.shadows)
@@ -1343,12 +1443,23 @@ function setShaderProfile(name)
 				safeSet(Lighting, "ShadowSoftness", L.softness)
 			end
 			safeSet(Lighting, "PrioritizeLightingQuality", true)
+			if hasLightingStyle then
+				pcall(function()
+					Lighting.LightingStyle = Enum.LightingStyle.Realistic
+				end)
+			end
 		end
 		if prof.ambient then
 			for k, v in pairs(prof.ambient) do
 				safeSet(Lighting, k, v)
 			end
 		end
+	end
+	-- 3) Barrido de restos: quita cualquier VTX_ de shader ajeno a esta aplicación
+	--    (por si el motor difirió alguna destrucción o quedó algo de una copia vieja)
+	purgeStaleEffects()
+	if task and task.defer then
+		task.defer(purgeStaleEffects)
 	end
 	applyShaderTime(prof)
 	if refreshUI then
@@ -1388,8 +1499,11 @@ function setTimePreset(name, fromShader)
 		end)
 		timeTween = nil
 	end
+	-- Los cambios de hora automáticos del shader son rápidos (0.35 s) para no dejar
+	-- el cielo a medio camino entre dos estilos; los botones manuales van suaves (1.5 s)
+	local duration = fromShader and 0.35 or 1.5
 	local ok = pcall(function()
-		timeTween = TweenService:Create(Lighting, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ClockTime = clockTarget })
+		timeTween = TweenService:Create(Lighting, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ClockTime = clockTarget })
 		timeTween:Play()
 	end)
 	if not ok then
