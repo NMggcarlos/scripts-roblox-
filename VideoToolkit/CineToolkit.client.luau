@@ -1,24 +1,44 @@
 --[[
 	CINE TOOLKIT — Estudio de cámara y video para Roblox
-	---------------------------------------------------------------
-	LocalScript para: StarterPlayer > StarterPlayerScripts
-	(nombre sugerido: CineToolkit)
+	=======================================================================
+	INSTALACIÓN
+		LocalScript dentro de: StarterPlayer > StarterPlayerScripts
+		(nombre sugerido: CineToolkit). Pulsa Play (F5) y listo.
 
-	Atajos:
-		F2  = mostrar / ocultar panel
-		H   = Modo Limpio (oculta TODO el HUD: CoreGui, topbar, GUIs del juego,
-		      nombres de jugadores, cursor y este panel)
-		F   = Free Cam (cámara libre)
-		C   = Low Cam (cámara baja cinematográfica)
-		V   = Volar
-		T   = Tropiezo
+	ATAJOS
+		F2 = mostrar / ocultar el panel
+		H  = Modo Limpio: oculta TODO el HUD (CoreGui, topbar, GUIs del juego,
+		     nombres de jugadores/NPC, cursor y el panel). Sal con H o F2.
+		F  = Free Cam: WASD, Espacio/Ctrl, ratón, Q/E inclinar (R centra),
+		     Shift turbo, Alt preciso, rueda = velocidad.
+		C  = Low Cam: clic derecho + ratón para orbitar, rueda = distancia,
+		     WASD para caminar (auto-orbit de 15°/s).
+		V  = Volar (noclip): WASD + ratón, Espacio/Ctrl, Shift turbo,
+		     Alt preciso, rueda = velocidad.
+		T  = Tropiezo (púlsalo otra vez a mitad para cancelar).
 
-	Notas:
-		* Pensado para usarse en Roblox Studio / tu propia experiencia.
-		* Los "shaders" son post-procesado del cliente (Bloom, SunRays, Atmosphere,
-		  ColorCorrection, DOF, viñeta...) más hora del día. Para el mejor resultado
-		  pon en Studio: Lighting > LightingStyle = Realistic / Prioridad de calidad
-		  (o Technology = Future en versiones anteriores) y gráficos altos.
+	PANEL
+		Arrastra desde el encabezado, colapsa con "—" (burbuja 🎬) y ocúltalo con F2.
+		Cámara: Free Cam, Low Cam, FOV 50–120°.
+		Shaders: Apagado / Bajo / Medio / Super Max.
+		Hora del día: Original, Amanecer, Mañana, Mediodía, Atardecer, Noche.
+		Personaje: Volar, Tropiezo, velocidad de vuelo 20–200.
+		Extras: Modo Limpio, Barras 2.35:1, DOF Cine, Viñeta, Cámara en mano.
+		Restablecer todo: apaga todo y deja los valores originales.
+
+	SHADERS
+		Post-procesado del cliente (Bloom, SunRays, Atmosphere y ColorCorrection
+		con prefijo VTX_) + ajustes suaves de Lighting. Están calibrados para no
+		quemar la imagen: el brillo sube como máximo +0.10 y el Bloom solo afecta
+		a luces muy intensas. Para lucirlos: Lighting > LightingStyle = Realistic
+		(o Technology = Future), PrioritizeLightingQuality y gráficos altos.
+		No es ray tracing real; es un look cinematográfico.
+
+	NOTAS
+		* Pensado para Roblox Studio / tu propia experiencia (no es un ejecutor
+		  para juegos de terceros).
+		* Free Cam, Low Cam y Volar son excluyentes entre sí.
+		* Los cambios de shaders, efectos y hora son solo del cliente.
 ]]
 
 --==========================================================================
@@ -216,10 +236,10 @@ local function makeGradientFrame(props, rot, t0, t1)
 	return f
 end
 
-local vigTop = makeGradientFrame({ Size = UDim2.new(1, 0, 0.24, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 90, 0.45, 1)
-local vigBot = makeGradientFrame({ Size = UDim2.new(1, 0, 0.24, 0), Position = UDim2.new(0, 0, 1, 0), AnchorPoint = Vector2.new(0, 1), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 270, 0.45, 1)
-local vigLeft = makeGradientFrame({ Size = UDim2.new(0.16, 0, 1, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 0, 0.4, 1)
-local vigRight = makeGradientFrame({ Size = UDim2.new(0.16, 0, 1, 0), Position = UDim2.new(1, 0, 0, 0), AnchorPoint = Vector2.new(1, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 180, 0.4, 1)
+local vigTop = makeGradientFrame({ Size = UDim2.new(1, 0, 0.2, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 90, 0.62, 1)
+local vigBot = makeGradientFrame({ Size = UDim2.new(1, 0, 0.2, 0), Position = UDim2.new(0, 0, 1, 0), AnchorPoint = Vector2.new(0, 1), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 270, 0.62, 1)
+local vigLeft = makeGradientFrame({ Size = UDim2.new(0.14, 0, 1, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 0, 0.58, 1)
+local vigRight = makeGradientFrame({ Size = UDim2.new(0.14, 0, 1, 0), Position = UDim2.new(1, 0, 0, 0), AnchorPoint = Vector2.new(1, 0), BackgroundTransparency = 1, Visible = false, Parent = overlayGui }, 180, 0.58, 1)
 
 local barTop = new("Frame", { Name = "BarTop", Size = UDim2.new(1, 0, 0, 0), Position = UDim2.new(0, 0, 0, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, Visible = false, ZIndex = 5, Parent = overlayGui })
 local barBot = new("Frame", { Name = "BarBot", AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 0, 0), Position = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, Visible = false, ZIndex = 5, Parent = overlayGui })
@@ -934,25 +954,33 @@ end
 --==========================================================================
 local DOF_NAME = FX_PREFIX .. "DOF"
 
+-- Perfiles pensados para NO quemar la imagen:
+--   * El brillo de Lighting casi no se toca (máximo +0.10 en Super Max).
+--   * El Bloom tiene umbral alto (solo brillan luces/sol muy intensos) e intensidad baja.
+--   * ColorCorrection no sube la luminosidad: aporta contraste y color.
+--   * Nunca se bajan EnvironmentDiffuseScale / EnvironmentSpecularScale respecto al juego.
 local SHADER_PROFILES = {
 	low = {
-		bloom = { Intensity = 0.45, Size = 20, Threshold = 0.92 },
-		cc = { Brightness = 0.02, Contrast = 0.08, Saturation = 0.10, TintColor = Color3.fromRGB(255, 252, 248) },
-		lighting = { brightness = 0.15, diffuse = 0.5, specular = 0.6, exposure = 0.0 },
+		-- Limpio y natural: contraste y color suaves, sin niebla ni rayos
+		bloom = { Intensity = 0.10, Size = 14, Threshold = 0.98 },
+		cc = { Contrast = 0.05, Saturation = 0.06, TintColor = Color3.fromRGB(255, 252, 248) },
+		lighting = { brightness = 0.04, diffuse = 0.25, specular = 0.45 },
 	},
 	mid = {
-		bloom = { Intensity = 1.0, Size = 28, Threshold = 0.88 },
-		rays = { Intensity = 0.12, Spread = 0.9 },
-		atmosphere = { Density = 0.24, Offset = 0.10, Color = Color3.fromRGB(199, 219, 255), Decay = Color3.fromRGB(106, 112, 125), Glare = 0.18, Haze = 1.0 },
-		cc = { Brightness = 0.03, Contrast = 0.14, Saturation = 0.18, TintColor = Color3.fromRGB(255, 250, 244) },
-		lighting = { brightness = 0.35, diffuse = 0.85, specular = 1.0, exposure = 0.04, shadows = true, softness = 0.2 },
+		-- Cinematográfico suave: contraste, luz de ambiente y resplandor sutil
+		bloom = { Intensity = 0.20, Size = 20, Threshold = 0.96 },
+		rays = { Intensity = 0.04, Spread = 0.7 },
+		atmosphere = { Density = 0.10, Offset = 0.04, Color = Color3.fromRGB(205, 222, 250), Decay = Color3.fromRGB(112, 120, 136), Glare = 0.06, Haze = 0.8 },
+		cc = { Contrast = 0.09, Saturation = 0.10, TintColor = Color3.fromRGB(255, 251, 245) },
+		lighting = { brightness = 0.07, diffuse = 0.38, specular = 0.65, shadows = true, softness = 0.17 },
 	},
 	max = {
-		bloom = { Intensity = 1.55, Size = 40, Threshold = 0.82 },
-		rays = { Intensity = 0.24, Spread = 1.1 },
-		atmosphere = { Density = 0.34, Offset = 0.15, Color = Color3.fromRGB(214, 226, 255), Decay = Color3.fromRGB(92, 100, 120), Glare = 0.36, Haze = 1.5 },
-		cc = { Brightness = 0.045, Contrast = 0.22, Saturation = 0.24, TintColor = Color3.fromRGB(255, 247, 238) },
-		lighting = { brightness = 0.6, diffuse = 1.0, specular = 1.25, exposure = 0.08, shadows = true, softness = 0.16 },
+		-- Cine intenso pero controlado: más contraste y color, resplandor contenido
+		bloom = { Intensity = 0.32, Size = 26, Threshold = 0.93 },
+		rays = { Intensity = 0.08, Spread = 0.85 },
+		atmosphere = { Density = 0.15, Offset = 0.06, Color = Color3.fromRGB(212, 226, 252), Decay = Color3.fromRGB(98, 106, 126), Glare = 0.12, Haze = 1.1 },
+		cc = { Contrast = 0.14, Saturation = 0.14, TintColor = Color3.fromRGB(255, 248, 240) },
+		lighting = { brightness = 0.10, diffuse = 0.5, specular = 0.85, shadows = true, softness = 0.13 },
 	},
 }
 
@@ -1012,8 +1040,17 @@ function setShaderProfile(name)
 	if not SHADER_PROFILES[name] then
 		name = "off"
 	end
+	local wasOff = State.shader == "off"
 	State.shader = name
 	destroyOwnEffects()
+	-- Si no había shader activo, refrescamos la foto de la atmósfera del juego para no
+	-- pisar cambios que el juego haya hecho mientras el shader estaba apagado.
+	if wasOff then
+		local current = findGameAtmosphere()
+		if current then
+			atmosphereOriginal = snapshotAtmosphere(current)
+		end
+	end
 	restoreBaseLighting()
 	local prof = SHADER_PROFILES[name]
 	if prof then
@@ -1029,8 +1066,16 @@ function setShaderProfile(name)
 		if prof.atmosphere then
 			local atmo = findGameAtmosphere()
 			if atmo then
-				for k, v in pairs(prof.atmosphere) do
-					safeSet(atmo, k, v)
+				-- Si el juego ya tiene atmósfera, respetamos su paleta (Color/Decay/Offset)
+				-- y solo reforzamos niebla/glare cuando el perfil aporta más de lo que ya hay
+				if prof.atmosphere.Density then
+					safeSet(atmo, "Density", math.max(atmo.Density or 0, prof.atmosphere.Density))
+				end
+				if prof.atmosphere.Haze then
+					safeSet(atmo, "Haze", math.max(atmo.Haze or 0, prof.atmosphere.Haze))
+				end
+				if prof.atmosphere.Glare then
+					safeSet(atmo, "Glare", math.max(atmo.Glare or 0, prof.atmosphere.Glare))
 				end
 			else
 				createEffect("Atmosphere", "Atmosphere", prof.atmosphere)
@@ -1040,12 +1085,11 @@ function setShaderProfile(name)
 		if L then
 			safeSet(Lighting, "Brightness", lightingOriginal.Brightness + (L.brightness or 0))
 			if L.diffuse then
-				safeSet(Lighting, "EnvironmentDiffuseScale", L.diffuse)
+				safeSet(Lighting, "EnvironmentDiffuseScale", math.max(lightingOriginal.EnvironmentDiffuseScale or 0, L.diffuse))
 			end
 			if L.specular then
-				safeSet(Lighting, "EnvironmentSpecularScale", L.specular)
+				safeSet(Lighting, "EnvironmentSpecularScale", math.max(lightingOriginal.EnvironmentSpecularScale or 0, L.specular))
 			end
-			safeSet(Lighting, "ExposureCompensation", math.clamp(lightingOriginal.ExposureCompensation + (L.exposure or 0), -5, 5))
 			if L.shadows ~= nil then
 				safeSet(Lighting, "GlobalShadows", L.shadows)
 			end
@@ -1110,9 +1154,9 @@ local function setDOF(enabled)
 	if State.dof then
 		if not dofEffect or not dofEffect.Parent then
 			dofEffect = createEffect("DepthOfFieldEffect", "DOF", {
-				FarIntensity = 0.4,
-				InFocusRadius = 14,
-				NearIntensity = 0.12,
+				FarIntensity = 0.35,
+				InFocusRadius = 12,
+				NearIntensity = 0.10,
 				FocusDistance = 30,
 			})
 		end
